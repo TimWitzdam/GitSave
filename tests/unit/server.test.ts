@@ -2,7 +2,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 vi.mock("../../prisma/client", async () => {
   const { createTestDatabase } = await import("../helpers/testDb");
@@ -19,18 +28,20 @@ vi.mock("express", async (importOriginal) => {
 const cronState = vi.hoisted(() => ({
   scheduled: [] as {
     expression: string;
-    callback: () => void;
+    callback: () => void | Promise<void>;
     task: { stop: ReturnType<typeof vi.fn>; start: ReturnType<typeof vi.fn> };
   }[],
 }));
 
 vi.mock("node-cron", () => ({
   default: {
-    schedule: vi.fn((expression: string, callback: () => void) => {
-      const task = { stop: vi.fn(), start: vi.fn() };
-      cronState.scheduled.push({ expression, callback, task });
-      return task;
-    }),
+    schedule: vi.fn(
+      (expression: string, callback: () => void | Promise<void>) => {
+        const task = { stop: vi.fn(), start: vi.fn() };
+        cronState.scheduled.push({ expression, callback, task });
+        return task;
+      }
+    ),
   },
 }));
 
@@ -148,6 +159,10 @@ afterAll(async () => {
   await cleanupTestDatabases();
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 beforeEach(async () => {
   execFileMock.mockReset();
   cronState.scheduled.length = 0;
@@ -225,36 +240,36 @@ describe("createBackup", () => {
     );
   });
 
-  it("does not create a history entry when git fails", async () => {
+  it("logs and records a history entry when git fails", async () => {
     fakeExecFileFailure();
     const job = await seedJob("Fail Repo");
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    createBackup(job.id, job.name, job.repository, 5);
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    const result = await createBackup(job.id, job.name, job.repository, 5);
 
-    expect(
-      await prisma.backupHistory.count({ where: { success: true } })
-    ).toBe(0);
+    expect(result.success).toBe(false);
+    expect(result.message).toBe("Missing privileges or cannot access");
+    expect(await prisma.backupHistory.count()).toBe(1);
+    expect(errorLog).toHaveBeenCalledWith(
+      expect.stringContaining("Backup for Fail Repo failed during git clone")
+    );
     expect(fs.existsSync(backupFolder(job.id, "Fail-Repo"))).toBe(false);
   });
 
   it("records a timeout when the git process is killed", async () => {
-    let exitHandler: ((code: number | null) => void) | undefined;
     execFileMock.mockImplementation(() => ({
-      kill: vi.fn(() => exitHandler?.(null)),
-      on: vi.fn((event: string, handler: (code: number | null) => void) => {
-        if (event === "exit") exitHandler = handler;
-      }),
+      kill: vi.fn(),
     }));
     const job = await seedJob("Slow Repo");
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    createBackup(job.id, job.name, job.repository, 5);
-
-    await waitForHistoryCount(1);
+    const result = await createBackup(job.id, job.name, job.repository, 5);
     const entry = await prisma.backupHistory.findFirstOrThrow();
+    expect(result.success).toBe(false);
     expect(entry.success).toBe(false);
-    expect(entry.message).toBe(
-      "Request took too long (has the access token expired?)"
+    expect(entry.message).toBe("Git clone timed out after 50 ms");
+    expect(errorLog).toHaveBeenCalledWith(
+      expect.stringContaining("process timed out")
     );
   });
 
@@ -329,7 +344,7 @@ describe("createBackup", () => {
       expect(fs.existsSync(path.join(tempRoot, "backups"))).toBe(false);
     });
 
-    it("does not record a history entry when the SMB upload fails", async () => {
+    it("logs and records a history entry when the SMB upload fails", async () => {
       execFileMock.mockImplementation(
         (
           file: string,
@@ -349,10 +364,16 @@ describe("createBackup", () => {
 
       const job = await seedJob("Smb Fail");
 
-      createBackup(job.id, job.name, job.repository, 5);
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      const result = await createBackup(
+        job.id,
+        job.name,
+        job.repository,
+        5
+      );
 
-      expect(await prisma.backupHistory.count()).toBe(0);
+      expect(result.success).toBe(false);
+      expect(result.message).toBe("SMB upload failed");
+      expect(await prisma.backupHistory.count()).toBe(1);
       expect(fs.existsSync(backupFolder(job.id, "Smb-Fail", true))).toBe(true);
     });
   });
@@ -376,6 +397,31 @@ describe("scheduleCronJobs", () => {
     expect(cronState.scheduled[0].expression).toBe("30 */1 * * *");
     expect(cronState.scheduled[0].task.stop).not.toHaveBeenCalled();
     expect(job.paused).toBe(false);
+  });
+
+  it("does not log a failed cron backup as completed", async () => {
+    await prisma.backupJob.create({
+      data: {
+        name: "Failing cron",
+        repository: "https://example.com/repo.git",
+        cron: "*/5 * * * *",
+        username: "alice",
+      },
+    });
+    fakeExecFileFailure();
+    const infoLog = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    scheduleCronJobs();
+    await vi.waitFor(() => expect(cronState.scheduled).toHaveLength(1));
+    await cronState.scheduled[0].callback();
+
+    expect(infoLog).toHaveBeenCalledWith(
+      expect.stringContaining("Starting backup for Failing cron")
+    );
+    expect(infoLog).not.toHaveBeenCalledWith(
+      expect.stringContaining("Backup for Failing cron completed")
+    );
+    expect(await prisma.backupHistory.count()).toBe(1);
   });
 
   it("stops the cron task of paused jobs", async () => {
@@ -417,7 +463,7 @@ describe("scheduleCronJobs", () => {
     scheduleCronJobs();
     await vi.waitFor(() => expect(cronState.scheduled).toHaveLength(1));
 
-    cronState.scheduled[0].callback();
+    await cronState.scheduled[0].callback();
     await waitForHistoryCount(1);
 
     expect(execFileMock).toHaveBeenCalledWith(
