@@ -15,5 +15,6 @@ export const putScheduleRequest = z.object({
   repository: z.string(),
   every: z.number(),
   timespan: z.enum(["minutes", "hours", "days"]),
+  accessTokenId: z.string().regex(/^\d+$/).nullable().optional(),
   keepLast: z.number(),
 });

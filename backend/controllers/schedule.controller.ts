@@ -33,6 +33,7 @@ export async function createSchedule(req: Request, res: Response) {
   if (schedule.private) {
     const accessToken = await ScheduleService.getAccessToken(
       schedule.accessTokenId,
+      username,
     );
     if (!accessToken) {
       return res.status(400).send("Access token not found");
@@ -86,6 +87,7 @@ export async function createSchedule(req: Request, res: Response) {
 export async function updateSchedule(req: Request, res: Response) {
   const { id } = req.params;
   const schedule = req.body;
+  const username = (req as AuthenticatedRequest).user.username;
 
   let url: URL;
 
@@ -93,6 +95,27 @@ export async function updateSchedule(req: Request, res: Response) {
     url = new URL(schedule.repository);
   } catch (error) {
     return res.status(400).send("Invalid repository URL");
+  }
+
+  let accessTokenId: string | null | undefined = schedule.accessTokenId;
+  if (accessTokenId === undefined) {
+    const existingSchedule = await ScheduleService.getScheduleById(id);
+    accessTokenId =
+      existingSchedule?.accessTokenId == null
+        ? null
+        : String(existingSchedule.accessTokenId);
+  }
+
+  if (accessTokenId !== null) {
+    const accessToken = await ScheduleService.getAccessToken(
+      accessTokenId,
+      username,
+    );
+    if (!accessToken) {
+      return res.status(400).send("Access token not found");
+    }
+
+    url.href = url.href.replace("https://", `https://${accessToken}@`);
   }
 
   const options = {
@@ -115,7 +138,10 @@ export async function updateSchedule(req: Request, res: Response) {
           );
       }
 
-      const updatedSchedule = await ScheduleService.editSchedule(schedule, id);
+      const updatedSchedule = await ScheduleService.editSchedule(
+        { ...schedule, accessTokenId },
+        id,
+      );
       scheduleCronJobs();
       return res.json(updatedSchedule);
     },
@@ -145,6 +171,7 @@ export async function backupScheduleNow(req: Request, res: Response) {
   if (schedule.accessTokenId) {
     const accessToken = await ScheduleService.getAccessToken(
       schedule.accessTokenId.toString(),
+      schedule.username,
     );
     if (!accessToken) {
       return res.status(400).send("Access token not found");

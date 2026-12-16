@@ -196,6 +196,34 @@ describe("ScheduleList", () => {
     ).toHaveValue("https://github.com/example/first.git");
   });
 
+  it("passes the private schedule's token into the edit popup", async () => {
+    const privateSchedules = [{ ...schedules[0], accessTokenId: 12 }];
+    fetchMock.mockImplementation((url: string) => {
+      if (url === "/api/access-tokens") {
+        return Promise.resolve(
+          jsonResponse([
+            { id: 12, name: "Personal GitHub" },
+            { id: 13, name: "Work GitHub" },
+          ])
+        );
+      }
+      return Promise.resolve(jsonResponse(privateSchedules));
+    });
+    const { container } = render(<ScheduleList />);
+    await screen.findByText("First repo");
+
+    await userEvent.click(menuButtons(container)[0]);
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+    expect(await screen.findByLabelText("Access token")).toHaveValue("12");
+    expect(
+      screen.getByRole("option", { name: "Personal GitHub" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "Work GitHub" })
+    ).toBeInTheDocument();
+  });
+
   it("closes the edit popup when cancelling", async () => {
     silenceJsdomErrors();
     fetchMock.mockResolvedValue(jsonResponse(schedules));

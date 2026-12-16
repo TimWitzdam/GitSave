@@ -9,6 +9,7 @@ type Props = {
   cron: string;
   repository: string;
   keepLast: number;
+  accessTokenId: number | null;
   closeEdit: () => void;
 };
 
@@ -18,11 +19,26 @@ export default function EditSchedulePopup(props: Props) {
   const [success, setSuccess] = React.useState(false);
   const [name, setName] = React.useState(props.name);
   const [repository, setRepository] = React.useState(props.repository);
+  const [accessTokenId, setAccessTokenId] = React.useState(
+    props.accessTokenId === null ? "" : String(props.accessTokenId)
+  );
+  const [availableAccessTokens, setAvailableAccessTokens] = React.useState<
+    { id: number; name: string }[]
+  >([]);
 
   const extractedCronParams = extractCronParameters(props.cron);
   const [every, setEvery] = React.useState(extractedCronParams.every);
   const [timespan, setTimespan] = React.useState(extractedCronParams.timespan);
   const [keepLast, setKeepLast] = React.useState(props.keepLast);
+
+  React.useEffect(() => {
+    fetch("/api/access-tokens")
+      .then((res) => (res.ok ? res.json() : []))
+      .then((tokens) => {
+        setAvailableAccessTokens(Array.isArray(tokens) ? tokens : []);
+      })
+      .catch(() => setAvailableAccessTokens([]));
+  }, []);
 
   function extractCronParameters(cronExpression: string) {
     const parts = cronExpression.split(" ");
@@ -51,6 +67,7 @@ export default function EditSchedulePopup(props: Props) {
     const repository = formData.get("repository") as string;
     const every = parseInt(formData.get("every") as string);
     const timespan = formData.get("timespan") as string;
+    const accessTokenId = formData.get("access-token") as string | null;
     const keepLast = parseInt(formData.get("keep-last") as string);
 
     setLoading(true);
@@ -59,7 +76,14 @@ export default function EditSchedulePopup(props: Props) {
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ name, repository, every, timespan, keepLast }),
+      body: JSON.stringify({
+        name,
+        repository,
+        every,
+        timespan,
+        accessTokenId,
+        keepLast,
+      }),
     })
       .then((res) => {
         if (res.ok) {
@@ -106,6 +130,35 @@ export default function EditSchedulePopup(props: Props) {
               onChange={(e) => setRepository(e.target.value)}
               required
             />
+            {props.accessTokenId !== null && (
+              <div>
+                <label htmlFor="edit-access-token" className="text-secondary">
+                  Access token
+                </label>
+                <select
+                  id="edit-access-token"
+                  name="access-token"
+                  value={accessTokenId}
+                  onChange={(e) => setAccessTokenId(e.target.value)}
+                  className="mt-2 outline-none w-full rounded-lg bg-bg-300 border-2 border-border-200 py-3 px-4 text-secondary focus:border-border-100 transition-colors"
+                >
+                  {!availableAccessTokens.some(
+                    (token) => String(token.id) === String(props.accessTokenId)
+                  ) && (
+                    <option value={String(props.accessTokenId)}>
+                      {availableAccessTokens.length === 0
+                        ? "Loading access tokens..."
+                        : "Current token unavailable"}
+                    </option>
+                  )}
+                  {availableAccessTokens.map((token) => (
+                    <option key={token.id} value={token.id}>
+                      {token.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label className="text-secondary">Backup routine</label>
               <div className="flex flex-col gap-2 mt-2 sm:flex-row sm:items-center ">

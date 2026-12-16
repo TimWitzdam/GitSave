@@ -17,6 +17,7 @@ function createProps(overrides: Record<string, unknown> = {}) {
     cron: "*/15 * * * *",
     repository: "https://github.com/example/repo.git",
     keepLast: 4,
+    accessTokenId: null,
     closeEdit: vi.fn(),
     ...overrides,
   };
@@ -101,6 +102,7 @@ describe("EditSchedulePopup", () => {
           repository: "https://github.com/example/repo.git",
           every: 15,
           timespan: "minutes",
+          accessTokenId: null,
           keepLast: 4,
         }),
       })
@@ -141,7 +143,39 @@ describe("EditSchedulePopup", () => {
       repository: "https://github.com/example/repo.git",
       every: 3,
       timespan: "days",
+      accessTokenId: null,
       keepLast: 9,
+    });
+  });
+
+  it("shows the current access token and saves a changed token", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse([
+          { id: 3, name: "Personal GitHub" },
+          { id: 8, name: "Work GitHub" },
+        ])
+      )
+      .mockResolvedValueOnce(jsonResponse({ id: 7 }));
+
+    render(<EditSchedulePopup {...createProps({ accessTokenId: 3 })} />);
+
+    const accessTokenSelect = await screen.findByLabelText("Access token");
+    expect(accessTokenSelect).toHaveValue("3");
+    expect(
+      await screen.findByRole("option", { name: "Personal GitHub" })
+    ).toBeInTheDocument();
+
+    await userEvent.selectOptions(accessTokenSelect, "8");
+    await userEvent.click(screen.getByRole("button", { name: /Save/ }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([url]) => url === "/api/schedules/7"
+      )!;
+      expect(JSON.parse((call[1] as RequestInit).body as string)).toMatchObject({
+        accessTokenId: "8",
+      });
     });
   });
 

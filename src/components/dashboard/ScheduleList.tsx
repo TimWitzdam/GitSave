@@ -14,6 +14,7 @@ export default function ScheduleList() {
     cron: string;
     repository: string;
     keepLast: number;
+    accessTokenId: number | null;
   } | null>(null);
   const [showBackupNow, setShowBackupNow] = React.useState("");
   const [showDelete, setShowDelete] = React.useState<number | null>(null);
@@ -160,6 +161,7 @@ export default function ScheduleList() {
                 cron: schedule.cron,
                 repository: schedule.repository,
                 keepLast: schedule.keepLast,
+                accessTokenId: schedule.accessTokenId ?? null,
               })
             }
             backupNowClick={() => backupNow(schedule.id)}
@@ -176,6 +178,7 @@ export default function ScheduleList() {
           repository={editMenuDetails.repository}
           closeEdit={closeEditMenu}
           keepLast={editMenuDetails.keepLast}
+          accessTokenId={editMenuDetails.accessTokenId}
         />
       )}
       {showBackupNow && (

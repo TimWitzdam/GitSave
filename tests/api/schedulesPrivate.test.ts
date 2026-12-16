@@ -108,6 +108,54 @@ describe("createSchedule with a private repository", () => {
     expect(options.env.GIT_ASKPASS).toBe("/bin/false");
   });
 
+  it("updates a private schedule using the selected access token", async () => {
+    const currentToken = await seed();
+    const replacementToken = await prisma.accessToken.create({
+      data: {
+        name: "work",
+        token: EncryptionService.encrypt("replacement-token"),
+        username: "alice",
+      },
+    });
+    const schedule = await prisma.backupJob.create({
+      data: {
+        name: "Private repo",
+        repository: body.repository,
+        cron: "*/5 * * * *",
+        username: "alice",
+        accessTokenId: currentToken.id,
+      },
+    });
+
+    const response = await request(app)
+      .put(`/api/schedules/${schedule.id}`)
+      .set("Cookie", authCookie("alice"))
+      .send({
+        name: "Private repo",
+        repository: body.repository,
+        every: 10,
+        timespan: "minutes",
+        accessTokenId: String(replacementToken.id),
+        keepLast: 3,
+      });
+
+    expect(response.status).toBe(200);
+    expect(vi.mocked(execFile)).toHaveBeenCalledWith(
+      "git",
+      [
+        "ls-remote",
+        "https://replacement-token@github.com/example/private.git",
+      ],
+      expect.objectContaining({ env: expect.any(Object) }),
+      expect.any(Function)
+    );
+    const stored = await prisma.backupJob.findUniqueOrThrow({
+      where: { id: schedule.id },
+    });
+    expect(stored.accessTokenId).toBe(replacementToken.id);
+    expect(stored.repository).toBe(body.repository);
+  });
+
   it("does not create a schedule when the git check fails", async () => {
     const token = await seed();
     vi.mocked(execFile).mockImplementationOnce(

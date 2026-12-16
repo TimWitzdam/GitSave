@@ -64,6 +64,7 @@ export class ScheduleService {
       repository: string;
       every: number;
       timespan: string;
+      accessTokenId?: string | null;
       keepLast: number;
     },
     id: string,
@@ -76,6 +77,12 @@ export class ScheduleService {
         name: schedule.name,
         repository: schedule.repository,
         cron: this.createCronExpression(schedule.every, schedule.timespan),
+        accessTokenId:
+          schedule.accessTokenId === undefined
+            ? undefined
+            : schedule.accessTokenId === null
+              ? null
+              : Number(schedule.accessTokenId),
         keepLast: schedule.keepLast,
       },
     });
@@ -119,9 +126,16 @@ export class ScheduleService {
     return schedule;
   }
 
-  static async getAccessToken(id: string) {
-    const accessToken = await prisma.accessToken.findUnique({
-      where: { id: parseInt(id) },
+  static async getAccessToken(
+    id: string | null | undefined,
+    username?: string,
+  ) {
+    if (id == null || id.trim() === "") return undefined;
+    const parsedId = Number(id);
+    if (!Number.isInteger(parsedId)) return undefined;
+
+    const accessToken = await prisma.accessToken.findFirst({
+      where: { id: parsedId, ...(username ? { username } : {}) },
       select: { token: true },
     });
 

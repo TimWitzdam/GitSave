@@ -6,6 +6,7 @@ export type Schedule = {
   paused: boolean;
   username: string;
   keepLast: number;
+  accessTokenId: number | null;
 };
 
 export type ScheduleHistory = {
